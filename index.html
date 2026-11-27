@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Journal de modération</title>
+<style>
+:root{--bg:#fff;--fg:#17181c;--mut:#6b7080;--card:#f3f4f7;--bd:#dfe2e8;--ac:#d81b5a;--acfg:#fff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root{--bg:#121317;--fg:#eceef3;--mut:#9aa0b0;--card:#1c1e25;--bd:#2c2f3a;--ac:#ff4d82;--acfg:#121317;color-scheme:dark}}
+*{box-sizing:border-box}html,body{margin:0}
+body{background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;padding:16px;max-width:640px;margin:0 auto}
+h1{font-size:1.3rem;margin:0 0 12px}h2{font-size:1rem;margin:0 0 8px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px;margin-bottom:10px}
+label{display:block;font-size:.85rem;color:var(--mut);margin:8px 0 3px}
+input,select,button{width:100%;font:inherit;padding:10px;border-radius:8px;border:1px solid var(--bd);background:var(--bg);color:var(--fg)}
+button{background:var(--ac);color:var(--acfg);border:0;font-weight:600;margin-top:12px}
+button.small{width:auto;padding:4px 10px;margin:0;background:transparent;color:var(--mut);border:1px solid var(--bd);font-weight:400}
+.row{display:flex;gap:8px}.row>div{flex:1}
+.top{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:.9rem}
+.mut{color:var(--mut);font-size:.85rem}
+.ok{color:#1e9e5a}.err{color:var(--ac)}
+#msg1,#msg2{margin-top:8px;min-height:1.2em}
+</style>
+</head>
+<body>
+<h1>🛡️ Journal de modération</h1>
+
+<form id="f" class="card" onsubmit="return false">
+  <h2>Enregistrer une action</h2>
+  <label for="mod">Ton pseudo TikTok (modérateur)</label>
+  <input id="mod" maxlength="40" autocomplete="off" autocapitalize="off" placeholder="@toi">
+  <label for="cible">Pseudo TikTok de la personne</label>
+  <input id="cible" maxlength="40" autocomplete="off" autocapitalize="off" placeholder="@pseudo">
+  <div class="row">
+    <div><label for="action">Action</label>
+      <select id="action"><option>Mute</option><option>Blocage</option><option>Unmute</option><option>Autre</option></select></div>
+    <div><label for="duree">Durée</label><input id="duree" maxlength="40" placeholder="5 min, tout le live…"></div>
+  </div>
+  <label for="raison">Raison</label>
+  <input id="raison" maxlength="200" autocomplete="off">
+  <button id="save" type="button">Enregistrer</button>
+  <div id="msg1"></div>
+</form>
+
+<section class="card">
+  <h2>Espace responsable</h2>
+  <div id="login">
+    <label for="code">Code admin</label>
+    <input id="code" type="password" inputmode="numeric" autocomplete="off">
+    <button id="unlock" type="button">Voir les logs</button>
+  </div>
+  <div id="admin" hidden>
+    <div class="row">
+      <div><select id="fmod"></select></div>
+      <div><input id="fq" placeholder="Chercher un pseudo" autocapitalize="off"></div>
+    </div>
+    <div id="count" class="mut" style="margin:8px 0"></div>
+    <div id="list"></div>
+    <button id="logout" type="button" class="small" style="margin-top:8px">Se déconnecter</button>
+  </div>
+  <div id="msg2"></div>
+</section>
+
+<script>
+const $ = s => document.querySelector(s);
+const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x !== undefined) e.textContent = x; return e; };
+const norm = v => v.trim().replace(/^@+/, "").replace(/\s+/g, "").toLowerCase();
+const fmt = ts => new Date(ts).toLocaleString("fr-FR", {day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit"});
+let code = "", logs = [];
+
+try { $("#mod").value = localStorage.getItem("mod") || ""; } catch (e) {}
+
+function say(id, text, ok) { const m = $(id); m.textContent = text; m.className = ok ? "ok" : "err"; }
+
+$("#save").onclick = async () => {
+  const body = {mod: norm($("#mod").value), cible: norm($("#cible").value), action: $("#action").value,
+                duree: $("#duree").value, raison: $("#raison").value};
+  if (!body.mod || !body.cible || !body.raison.trim()) return say("#msg1", "Ton pseudo, le pseudo ciblé et la raison sont obligatoires.");
+  try { localStorage.setItem("mod", body.mod); } catch (e) {}
+  $("#save").disabled = true;
+  try {
+    const r = await fetch("/api/logs", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || "Erreur");
+    say("#msg1", "Enregistré ✅", true);
+    ["cible", "duree", "raison"].forEach(i => $("#" + i).value = "");
+    if (code) charger();
+  } catch (e) { say("#msg1", e.message); }
+  $("#save").disabled = false;
+};
+
+async function api(method, qs = "") {
+  const r = await fetch("/api/logs" + qs, {method, headers: {"x-admin-code": code}});
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error || "Erreur");
+  return d;
+}
+
+async function charger() {
+  try { logs = (await api("GET")).logs; $("#login").hidden = true; $("#admin").hidden = false; say("#msg2", ""); render(); }
+  catch (e) { code = ""; $("#login").hidden = false; $("#admin").hidden = true; say("#msg2", e.message); }
+}
+
+$("#unlock").onclick = () => { code = $("#code").value.trim(); $("#code").value = ""; if (code) charger(); };
+$("#logout").onclick = () => { code = ""; logs = []; $("#admin").hidden = true; $("#login").hidden = false; };
+$("#fmod").onchange = render;
+$("#fq").oninput = render;
+
+function render() {
+  const sel = $("#fmod"), cur = sel.value || "all";
+  const mods = [...new Set(logs.map(l => l.mod))].sort();
+  sel.textContent = "";
+  const all = el("option", "", "Tous les modos"); all.value = "all"; sel.appendChild(all);
+  mods.forEach(m => { const o = el("option", "", "@" + m); o.value = m; sel.appendChild(o); });
+  sel.value = mods.includes(cur) ? cur : "all";
+  const q = norm($("#fq").value);
+  const rows = logs.filter(l => (sel.value === "all" || l.mod === sel.value) && (!q || l.cible.includes(q)));
+  $("#count").textContent = rows.length + " action(s)";
+  const list = $("#list"); list.textContent = "";
+  rows.forEach(l => {
+    const c = el("div", "card");
+    const top = el("div", "top");
+    top.appendChild(el("strong", "", l.action + " : @" + l.cible));
+    top.appendChild(el("span", "mut", fmt(l.ts)));
+    c.appendChild(top);
+    c.appendChild(el("div", "", l.raison));
+    const foot = el("div", "top mut");
+    foot.appendChild(el("span", "", "par @" + l.mod + " · " + (l.duree || "—")));
+    const b = el("button", "small", "Supprimer"); b.type = "button";
+    b.onclick = async () => {
+      if (!confirm("Supprimer cette entrée ?")) return;
+      try { await api("DELETE", "?id=" + encodeURIComponent(l.id)); logs = logs.filter(x => x.id !== l.id); render(); }
+      catch (e) { say("#msg2", e.message); }
+    };
+    foot.appendChild(b);
+    c.appendChild(foot);
+    list.appendChild(c);
+  });
+}
+</script>
+</body>
+</html>
